@@ -35,7 +35,7 @@ async function onFile(event: Event) {
   if (!file) return
   const ok = await bar.ask(
     'Substituir dados',
-    'Isso apaga mesas, contas, produtos, estoque, o caixa, os fiados e o registro deste celular e coloca o que está no arquivo.',
+    'Isso apaga mesas, contas, produtos, estoque, o caixa, os fiados, os clientes e o registro deste celular e coloca o que está no arquivo.',
     'Substituir',
   )
   if (ok) await bar.importBackup(file)

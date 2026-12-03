@@ -8,11 +8,17 @@ import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import SelectButton from 'primevue/selectbutton'
 import { useBarStore } from '../stores/bar'
-import { formatCents, formatPeriod, parseReais } from '../money'
+import { formatCents, formatPeriod, lateDays, parseReais } from '../money'
+import { chargeLink } from '../phone'
 import { buildReport, previousAnchor, type ReportKind } from '../report'
+import DebtDetailDialog from '../components/DebtDetailDialog.vue'
 import ScreenHeader from '../components/ScreenHeader.vue'
 
 const bar = useBarStore()
+
+function personLate(debts: { createdAt: number }[]) {
+  return debts.reduce((max, debt) => Math.max(max, lateDays(debt.createdAt)), 0)
+}
 const kind = ref<ReportKind>('day')
 const anchor = ref(new Date())
 const editingGoal = ref(false)
@@ -48,17 +54,8 @@ const previous = computed(() =>
   }).receivedCents,
 )
 const openFiado = computed(() => bar.openDebts.reduce((sum, debt) => sum + debt.remainingCents, 0))
-const fiadoPeople = computed(() => {
-  const grouped = new Map<string, { name: string; cents: number; count: number }>()
-  for (const debt of bar.openDebts) {
-    const key = debt.personName.trim().toLocaleLowerCase('pt-BR')
-    const row = grouped.get(key) ?? { name: debt.personName.trim(), cents: 0, count: 0 }
-    row.cents += debt.remainingCents
-    row.count += 1
-    grouped.set(key, row)
-  }
-  return [...grouped.values()].sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name, 'pt-BR'))
-})
+const fiadoPeople = computed(() => bar.debtPeople)
+const detailKey = ref<string | null>(null)
 const monthName = computed(() => formatPeriod('month', anchor.value))
 const monthReceived = computed(() =>
   kind.value === 'month'
@@ -218,17 +215,43 @@ async function clearGoal() {
           Ninguém está devendo.
         </Message>
         <div v-else class="sheet-table">
-          <div class="sheet-head cols-3">
+          <div class="sheet-head debt-person">
             <span>Pessoa</span>
-            <span>Contas</span>
             <span>Valor</span>
           </div>
-          <div v-for="person in fiadoPeople" :key="person.name" class="sheet-row cols-3">
-            <strong>{{ person.name }}</strong>
-            <span>{{ person.count }}</span>
+          <div v-for="person in fiadoPeople" :key="person.key" class="sheet-row debt-person">
+            <div class="sheet-who">
+              <strong>{{ person.name }}</strong>
+            </div>
             <strong class="sheet-money">{{ formatCents(person.cents) }}</strong>
+            <div class="debt-meta">
+              <p class="movement">{{ person.debts.length === 1 ? '1 conta' : `${person.debts.length} contas` }}</p>
+              <p v-if="personLate(person.debts)" class="movement late-mark">há {{ personLate(person.debts) }} dias</p>
+            </div>
+            <div class="debt-actions">
+              <a
+                v-if="bar.phoneFor(person.name)"
+                class="whatsapp-link"
+                :href="chargeLink(bar.phoneFor(person.name), person.cents)"
+                target="_blank"
+                rel="noopener noreferrer"
+                :aria-label="`Cobrar ${person.name} no WhatsApp`"
+              >
+                <i class="pi pi-whatsapp" aria-hidden="true" />
+              </a>
+              <Button
+                icon="pi pi-eye"
+                rounded
+                text
+                size="small"
+                :severity="detailKey === person.key ? undefined : 'secondary'"
+                :aria-label="`Ver fiado de ${person.name}`"
+                @click="detailKey = person.key"
+              />
+            </div>
           </div>
         </div>
+        <DebtDetailDialog :person="fiadoPeople.find((person) => person.key === detailKey) ?? null" @close="detailKey = null" />
 
         <p class="section-label">Mesas</p>
         <Card>

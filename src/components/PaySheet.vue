@@ -2,7 +2,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
-import FloatLabel from 'primevue/floatlabel'
 import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import SelectButton from 'primevue/selectbutton'
@@ -10,6 +9,7 @@ import { useBarStore } from '../stores/bar'
 import { formatCents, parseReais } from '../money'
 import type { PaymentMethod } from '../types'
 import QtyStepper from './QtyStepper.vue'
+import CustomerSelect from './CustomerSelect.vue'
 import Sheet from './Sheet.vue'
 
 const props = defineProps<{ comandaId: string }>()
@@ -93,7 +93,7 @@ async function submitFiado() {
     <SelectButton v-model="mode" class="mode-switch" :options="modes" optionLabel="label" optionValue="value" :allowEmpty="false" />
 
     <template v-if="mode === 'items'">
-      <p class="hint">Marque só o que essa pessoa consumiu.</p>
+      <p class="hint">Marque só o que essa pessoa consumiu. Esses itens saem da mesa e entram na conta dela.</p>
       <div v-if="openItems.length === 0" class="empty">Não há itens em aberto.</div>
       <div v-else class="stack" style="margin-top: 0.75rem">
         <div v-for="item in openItems" :key="item.id" class="pay-row">
@@ -127,10 +127,10 @@ async function submitFiado() {
       <Message v-if="amountInvalid" severity="error" :closable="false">Digite o valor com até duas casas. Ex.: 40,00</Message>
     </template>
 
-    <FloatLabel variant="on" class="field" style="margin-top: 0.85rem">
-      <InputText id="payer-name" v-model="payerName" maxlength="40" autocomplete="off" />
-      <label for="payer-name">Quem pagou</label>
-    </FloatLabel>
+    <div class="field" style="margin-top: 0.85rem">
+      <CustomerSelect v-model="payerName" />
+      <p class="hint">No fiado, escolha o cliente para a conta cair no nome certo.</p>
+    </div>
 
     <Message v-if="canPay" severity="secondary" :closable="false">
       <template v-if="after === 0">A mesa fecha depois deste pagamento.</template>

@@ -55,13 +55,16 @@ const rows = computed(() => {
       const where = bar.nameForComanda(payment.comandaId)
       const money = formatCents(payment.amountCents)
       const method = payment.method === 'cash' ? 'em dinheiro' : payment.method === 'pix' ? 'no Pix' : 'no cartão'
-      const lines = paymentLines(payment.itemIds)
+      const itemLines = paymentLines(payment.itemIds)
+      const noteLines = payment.note?.split('\n').map((line) => line.trim()).filter(Boolean) ?? []
+      const lines = noteLines.length > 1 ? noteLines.slice(1) : itemLines
       const summaryName = payment.debtId ? `Fiado de ${who}` : who || (lines.length ? 'Itens' : 'Valor')
       let story = who
         ? `${who} pagou ${money} ${method} na mesa ${where}.`
         : `Entrou ${money} ${method} na mesa ${where}.`
-      if (payment.debtId) story = `${who} pagou ${money} ${method} de um fiado da mesa ${where}.`
-      else if (lines.length === 0) story = story.replace(/\.$/, ', sem marcar os itens.')
+      if (noteLines.length > 0) story = noteLines[0]
+      else if (payment.debtId) story = `${who} pagou ${money} ${method} de um fiado da mesa ${where}.`
+      else if (itemLines.length === 0) story = story.replace(/\.$/, ', sem marcar os itens.')
       return {
         id: payment.id,
         at: payment.createdAt,

@@ -35,13 +35,15 @@ const shares = computed(() =>
     : [],
 )
 const openSummary = computed(() => {
-  const grouped = new Map<string, number>()
+  const grouped = new Map<string, { name: string; qty: number; unit: number; total: number }>()
   for (const item of openItems.value) {
-    grouped.set(item.name, (grouped.get(item.name) ?? 0) + item.qty)
+    const key = `${item.name}\u0000${item.unitPriceCents}`
+    const row = grouped.get(key) ?? { name: item.name, qty: 0, unit: item.unitPriceCents, total: 0 }
+    row.qty += item.qty
+    row.total += item.unitPriceCents * item.qty
+    grouped.set(key, row)
   }
-  return [...grouped.entries()]
-    .map(([name, qty]) => ({ name, qty }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+  return [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR') || a.unit - b.unit)
 })
 const noteComanda = computed(() => {
   if (noteComandaId.value) return bar.comandas.find((row) => row.id === noteComandaId.value) ?? comanda.value
@@ -109,9 +111,19 @@ function onPaid() {
         <section>
           <p class="section-label">Na mesa</p>
           <p v-if="openSummary.length === 0" class="hint">Nada em aberto.</p>
-          <ul v-else class="open-summary">
-            <li v-for="row in openSummary" :key="row.name"><strong>{{ row.qty }}</strong> {{ row.name }}</li>
-          </ul>
+          <div v-else class="mesa-bill">
+            <div class="mesa-bill-head">
+              <span>Item</span>
+              <span>Valor</span>
+            </div>
+            <div v-for="row in openSummary" :key="`${row.name}-${row.unit}`" class="mesa-bill-row">
+              <div>
+                <strong>{{ row.qty }} × {{ row.name }}</strong>
+                <p v-if="row.qty > 1" class="muted">{{ formatCents(row.unit) }} cada</p>
+              </div>
+              <strong class="sheet-money">{{ formatCents(row.total) }}</strong>
+            </div>
+          </div>
         </section>
 
         <ProductBoard :comanda-id="comanda.id" />

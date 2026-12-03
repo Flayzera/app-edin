@@ -3,7 +3,8 @@ import { defineStore } from 'pinia'
 import { parseBackup } from '../backup'
 import { db } from '../db'
 import { methodLabel } from '../labels'
-import { formatCents } from '../money'
+import { formatCents, formatDateTime } from '../money'
+import { nameKey, namesTooClose, normalizePhone } from '../phone'
 import type {
   AuditEntry,
   BarTable,
@@ -11,6 +12,7 @@ import type {
   CashSession,
   Comanda,
   ComandaItem,
+  Customer,
   Debt,
   ItemSelection,
   ItemStatus,
@@ -35,6 +37,19 @@ export interface ConfirmState {
   confirmLabel: string
 }
 
+function consumptionDetail(rows: { qty: number; name: string; cents: number }[]) {
+  const parts = rows
+    .filter((row) => row.qty > 0)
+    .map((row) => `${row.qty} × ${row.name} ${formatCents(row.cents)}`)
+  let text = ''
+  for (const part of parts) {
+    const next = text ? `${text}, ${part}` : part
+    if (next.length > 160) break
+    text = next
+  }
+  return text || parts.join(', ').slice(0, 160)
+}
+
 function uid(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
@@ -55,6 +70,7 @@ export const useBarStore = defineStore('bar', () => {
   const sessions = ref<CashSession[]>([])
   const drops = ref<CashDrop[]>([])
   const debts = ref<Debt[]>([])
+  const customers = ref<Customer[]>([])
   const monthGoalCents = ref<number | null>(null)
 
   let noticeTimer = 0
@@ -64,6 +80,17 @@ export const useBarStore = defineStore('bar', () => {
   const openDebts = computed(() =>
     debts.value.filter((debt) => debt.status === 'open').sort((a, b) => a.createdAt - b.createdAt),
   )
+  const debtPeople = computed(() => {
+    const grouped = new Map<string, { key: string; name: string; cents: number; debts: typeof debts.value }>()
+    for (const debt of openDebts.value) {
+      const key = nameKey(debt.personName)
+      const row = grouped.get(key) ?? { key, name: debt.personName.trim(), cents: 0, debts: [] }
+      row.cents += debt.remainingCents
+      row.debts.push(debt)
+      grouped.set(key, row)
+    }
+    return [...grouped.values()].sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name, 'pt-BR'))
+  })
 
   const lowStockProducts = computed(() =>
     products.value.filter(
@@ -113,8 +140,13 @@ export const useBarStore = defineStore('bar', () => {
     resolve?.(value)
   }
 
+  function phoneFor(name: string) {
+    const key = nameKey(name)
+    return customers.value.find((row) => nameKey(row.name) === key)?.phone ?? ''
+  }
+
   async function reload() {
-    const [productRows, tableRows, comandaRows, itemRows, paymentRows, movementRows, auditRows, sessionRows, dropRows, debtRows, goalRow] = await Promise.all([
+    const [productRows, tableRows, comandaRows, itemRows, paymentRows, movementRows, auditRows, sessionRows, dropRows, debtRows, customerRows, goalRow] = await Promise.all([
       db.products.toArray(),
       db.mesas.toArray(),
       db.comandas.toArray(),
@@ -125,6 +157,7 @@ export const useBarStore = defineStore('bar', () => {
       db.sessions.toArray(),
       db.drops.toArray(),
       db.debts.toArray(),
+      db.customers.toArray(),
       db.meta.get('monthGoalCents'),
     ])
     products.value = productRows.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
@@ -135,12 +168,14 @@ export const useBarStore = defineStore('bar', () => {
       ...payment,
       payerName: typeof payment.payerName === 'string' ? payment.payerName : '',
       debtId: typeof payment.debtId === 'string' ? payment.debtId : '',
+      note: typeof payment.note === 'string' ? payment.note : '',
     }))
     movements.value = movementRows
     audits.value = auditRows.sort((a, b) => b.createdAt - a.createdAt)
     sessions.value = sessionRows.sort((a, b) => b.openedAt - a.openedAt)
     drops.value = dropRows.sort((a, b) => b.createdAt - a.createdAt)
     debts.value = debtRows.sort((a, b) => b.createdAt - a.createdAt)
+    customers.value = customerRows.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
     const goal = goalRow ? Number(goalRow.value) : null
     monthGoalCents.value = goal !== null && Number.isInteger(goal) && goal > 0 ? goal : null
   }
@@ -512,13 +547,19 @@ export const useBarStore = defineStore('bar', () => {
           createdAt,
         })
         if (method === 'fiado') {
-          const namesForDebt = splits.map((split) => `${split.qty} × ${split.item.name}`).join(', ')
+          const namesForDebt = consumptionDetail(
+            splits.map((split) => ({
+              qty: split.qty,
+              name: split.item.name,
+              cents: split.item.unitPriceCents * split.qty,
+            })),
+          )
           await db.debts.add({
             id: uid(),
             personName: who,
             comandaId,
             tableName,
-            detail: namesForDebt.slice(0, 160),
+            detail: namesForDebt,
             originalCents: amount,
             remainingCents: amount,
             status: 'open',
@@ -565,6 +606,15 @@ export const useBarStore = defineStore('bar', () => {
     }
     const tableName = nameForComanda(comandaId)
     const shouldClose = amountCents === due
+    const hadLoosePayment = payments.value.some((payment) => payment.comandaId === comandaId && payment.itemIds.length === 0)
+    const consumed = consumptionDetail(
+      itemsOf(comandaId, 'open').map((item) => ({
+        qty: item.qty,
+        name: item.name,
+        cents: item.unitPriceCents * item.qty,
+      })),
+    )
+    const copyItems = shouldClose && !hadLoosePayment && consumed.length > 0
     const outcome: { value: 'partial' | 'closed' } = { value: 'partial' }
     const saved = await run(async () => {
       let closed = false
@@ -586,7 +636,7 @@ export const useBarStore = defineStore('bar', () => {
             personName: who,
             comandaId,
             tableName,
-            detail: 'Valor',
+            detail: copyItems ? consumed : 'Valor',
             originalCents: amountCents,
             remainingCents: amountCents,
             status: 'open',
@@ -598,7 +648,8 @@ export const useBarStore = defineStore('bar', () => {
       })
       const rest = closed ? 'A mesa fechou.' : `Ainda ficou ${formatCents(due - amountCents)} em aberto.`
       if (method === 'fiado') {
-        await record('Fiado', `Anotou ${formatCents(amountCents)} no fiado de ${who} na mesa ${tableName}. Não entrou no caixa. ${rest}`)
+        const listed = copyItems ? ` ${consumed}.` : ''
+        await record('Fiado', `Anotou ${formatCents(amountCents)} no fiado de ${who} na mesa ${tableName}.${listed} Não entrou no caixa. ${rest}`)
         if (closed) await record('Mesa fechada', `${tableName} saiu da lista com ${formatCents(amountCents)} no fiado de ${who}.`)
       } else {
         await record('Pagamento', `Recebeu ${formatCents(amountCents)} em ${methodLabel[method].toLowerCase()} de ${who} na mesa ${tableName}. ${rest}`)
@@ -613,46 +664,188 @@ export const useBarStore = defineStore('bar', () => {
     return outcome.value
   }
 
-  async function payDebt(debtId: string, amountCents: number, method: Exclude<PaymentMethod, 'fiado'>) {
-    const debt = debts.value.find((row) => row.id === debtId && row.status === 'open')
-    if (!debt) {
-      flash('Esse fiado já foi quitado.')
-      return false
-    }
+  async function payDebts(parts: { debtId: string; amountCents: number }[], method: Exclude<PaymentMethod, 'fiado'>) {
     if (!openSession.value) {
       flash('Abra o caixa antes de receber.')
       return false
     }
-    if (!Number.isInteger(amountCents) || amountCents < 1 || amountCents > debt.remainingCents) {
-      flash(`Informe um valor até ${formatCents(debt.remainingCents)}.`)
+    if (parts.length === 0) return false
+    const settled = parts.map((part) => {
+      const debt = debts.value.find((row) => row.id === part.debtId && row.status === 'open')
+      return debt ? { debt, amountCents: part.amountCents } : null
+    })
+    if (settled.some((row) => !row)) {
+      flash('Esse fiado já foi quitado.')
       return false
     }
+    const rows = settled.filter((row): row is { debt: Debt; amountCents: number } => row !== null)
+    for (const row of rows) {
+      if (!Number.isInteger(row.amountCents) || row.amountCents < 1 || row.amountCents > row.debt.remainingCents) {
+        flash(`Informe um valor até ${formatCents(row.debt.remainingCents)}.`)
+        return false
+      }
+    }
+    const total = rows.reduce((sum, row) => sum + row.amountCents, 0)
+    const who = rows[0].debt.personName
+    const phrase = method === 'cash' ? 'em dinheiro' : method === 'pix' ? 'no Pix' : 'no cartão'
+    const lines = rows.map((row) => {
+      const left = row.debt.remainingCents - row.amountCents
+      const when = formatDateTime(row.debt.createdAt)
+      const consumed = row.debt.detail && row.debt.detail !== 'Valor' ? ` ${row.debt.detail}.` : ''
+      if (left === 0) {
+        return `${formatCents(row.amountCents)} quitaram a conta de ${formatCents(row.debt.remainingCents)} da mesa ${row.debt.tableName}, de ${when}.${consumed}`
+      }
+      return `${formatCents(row.amountCents)} abateram a conta da mesa ${row.debt.tableName}, de ${when}. Ainda ficou ${formatCents(left)}.${consumed}`
+    })
+    const note = rows.length > 1 ? [`${who} pagou ${formatCents(total)} ${phrase} do fiado.`, ...lines].join('\n').slice(0, 500) : ''
     const saved = await run(async () => {
-      const left = debt.remainingCents - amountCents
       const paidAt = Date.now()
       await db.transaction('rw', db.payments, db.debts, async () => {
         await db.payments.add({
           id: uid(),
-          comandaId: debt.comandaId,
-          amountCents,
+          comandaId: rows[0].debt.comandaId,
+          amountCents: total,
           method,
           itemIds: [],
-          payerName: debt.personName,
-          debtId: debt.id,
+          payerName: who,
+          debtId: rows[0].debt.id,
+          note,
           createdAt: paidAt,
         })
-        await db.debts.update(debt.id, {
-          remainingCents: left,
-          status: left === 0 ? 'paid' : 'open',
-          paidAt: left === 0 ? paidAt : null,
-        })
+        for (const row of rows) {
+          const left = row.debt.remainingCents - row.amountCents
+          await db.debts.update(row.debt.id, {
+            remainingCents: left,
+            status: left === 0 ? 'paid' : 'open',
+            paidAt: left === 0 ? paidAt : null,
+          })
+        }
       })
-      const rest = left === 0 ? 'O fiado foi quitado.' : `Ainda ficou ${formatCents(left)}.`
-      await record('Fiado recebido', `${debt.personName} pagou ${formatCents(amountCents)} em ${methodLabel[method].toLowerCase()} do fiado da mesa ${debt.tableName}. ${rest}`)
+      const single = rows[0]
+      const rest = single.debt.remainingCents - single.amountCents === 0 ? 'O fiado foi quitado.' : `Ainda ficou ${formatCents(single.debt.remainingCents - single.amountCents)}.`
+      const detail = note || `${who} pagou ${formatCents(total)} ${phrase} do fiado da mesa ${single.debt.tableName}. ${rest}`
+      const clean = detail.replaceAll('\n', ' ').replace(/\s+/g, ' ').trim()
+      const cut = clean.slice(0, 160)
+      const end = cut.lastIndexOf('. ')
+      const audit = clean.length <= 160 ? clean : end > 0 ? cut.slice(0, end + 1) : cut
+      await record('Fiado recebido', audit)
       await reload()
     })
-    if (saved) flash(`${debt.personName} pagou ${formatCents(amountCents)}.`)
+    if (saved) flash(`${who} pagou ${formatCents(total)}.`)
     return saved
+  }
+
+  async function removeDebts(debtIds: string[]) {
+    const rows = debtIds
+      .map((id) => debts.value.find((row) => row.id === id && row.status === 'open'))
+      .filter((row): row is Debt => {
+        if (!row) return false
+        return row.remainingCents === row.originalCents && !payments.value.some((payment) => payment.debtId === row.id)
+      })
+    if (!rows.length) {
+      flash('Esse fiado já teve pagamento. Receba o resto.')
+      return false
+    }
+    const saved = await run(async () => {
+      await db.transaction('rw', db.debts, async () => {
+        for (const row of rows) await db.debts.delete(row.id)
+      })
+      const total = rows.reduce((sum, row) => sum + row.remainingCents, 0)
+      await record('Fiado apagado', `Apagou ${rows.length === 1 ? 'o fiado' : `${rows.length} contas`} de ${rows[0].personName}, ${formatCents(total)}.`)
+      await reload()
+    })
+    if (saved) flash(rows.length === 1 ? `Fiado de ${rows[0].personName} apagado.` : `${rows.length} contas de ${rows[0].personName} apagadas.`)
+    return saved
+  }
+
+  async function saveCustomer(name: string, phone: string) {
+    const who = name.trim()
+    if (!who || who.length > 40) {
+      flash('O nome precisa ter até 40 letras.')
+      return null
+    }
+    const normalized = normalizePhone(phone)
+    if (normalized === null) {
+      flash('O WhatsApp precisa do DDD e do número. Ex.: 11999998888')
+      return null
+    }
+    const key = nameKey(who)
+    const existing = customers.value.find((row) => nameKey(row.name) === key)
+    const person = debtPeople.value.find((row) => row.key === key)
+    const canonical = existing?.name ?? person?.name ?? who
+    if (!existing) {
+      const close = [
+        ...customers.value.filter((row) => nameKey(row.name) !== key),
+        ...debtPeople.value.filter((row) => row.key !== key),
+      ].find((row) => namesTooClose(who, row.name))
+      if (close) {
+        flash(`Já existe ${close.name}. O nome ficou parecido demais.`)
+        return null
+      }
+    }
+    if (normalized) {
+      const owner = customers.value.find((row) => row.phone === normalized && row.id !== existing?.id)
+      if (owner) {
+        flash(`Esse WhatsApp já está com ${owner.name}.`)
+        return null
+      }
+    }
+    if (existing) {
+      if (normalized && normalized !== existing.phone) {
+        flash(`Já existe ${existing.name}. Para trocar o WhatsApp, abra a conta e use Trocar número.`)
+        return null
+      }
+      flash(`${existing.name} já estava cadastrado.`)
+      return existing.name
+    }
+    const saved = await run(async () => {
+      await db.customers.add({
+        id: uid(),
+        name: canonical,
+        phone: normalized,
+        createdAt: Date.now(),
+      })
+      await record('Cliente anotado', normalized ? `${canonical} entrou com WhatsApp.` : `${canonical} entrou sem WhatsApp.`)
+      await reload()
+    })
+    if (!saved) return null
+    flash(`${canonical} anotado.`)
+    return canonical
+  }
+
+  async function setCustomerPhone(name: string, phone: string) {
+    const who = name.trim()
+    const normalized = normalizePhone(phone)
+    if (!normalized) {
+      flash('O WhatsApp precisa do DDD e do número. Ex.: 11999998888')
+      return false
+    }
+    const existing = customers.value.find((row) => nameKey(row.name) === nameKey(who))
+    const owner = customers.value.find((row) => row.phone === normalized && row.id !== existing?.id)
+    if (owner) {
+      flash(`Esse WhatsApp já está com ${owner.name}.`)
+      return false
+    }
+    if (existing?.phone === normalized) return true
+    const canonical = existing?.name ?? who
+    const saved = await run(async () => {
+      if (existing) {
+        await db.customers.update(existing.id, { phone: normalized })
+        await record('Cliente atualizado', existing.phone ? `O WhatsApp de ${existing.name} foi trocado.` : `${existing.name} ficou com WhatsApp.`)
+      } else {
+        await db.customers.add({
+          id: uid(),
+          name: canonical,
+          phone: normalized,
+          createdAt: Date.now(),
+        })
+        await record('Cliente anotado', `${canonical} entrou com WhatsApp.`)
+      }
+      await reload()
+    })
+    if (!saved) return false
+    flash(existing?.phone ? `WhatsApp de ${canonical} trocado.` : `WhatsApp de ${canonical} anotado.`)
+    return true
   }
 
   async function closeComanda(comandaId: string) {
@@ -876,6 +1069,7 @@ export const useBarStore = defineStore('bar', () => {
       sessions: sessions.value,
       drops: drops.value,
       debts: debts.value,
+      customers: customers.value,
       monthGoalCents: monthGoalCents.value,
     }
   }
@@ -920,7 +1114,7 @@ export const useBarStore = defineStore('bar', () => {
       return false
     }
     const saved = await run(async () => {
-      await db.transaction('rw', [db.products, db.mesas, db.comandas, db.items, db.payments, db.movements, db.audits, db.sessions, db.drops, db.debts, db.meta], async () => {
+      await db.transaction('rw', [db.products, db.mesas, db.comandas, db.items, db.payments, db.movements, db.audits, db.sessions, db.drops, db.debts, db.customers, db.meta], async () => {
         await db.products.clear()
         await db.mesas.clear()
         await db.comandas.clear()
@@ -931,6 +1125,7 @@ export const useBarStore = defineStore('bar', () => {
         await db.sessions.clear()
         await db.drops.clear()
         await db.debts.clear()
+        await db.customers.clear()
         if (backup.products.length) await db.products.bulkAdd(backup.products)
         if (backup.tables.length) await db.mesas.bulkAdd(backup.tables)
         if (backup.comandas.length) await db.comandas.bulkAdd(backup.comandas)
@@ -941,6 +1136,7 @@ export const useBarStore = defineStore('bar', () => {
         if (backup.sessions.length) await db.sessions.bulkAdd(backup.sessions)
         if (backup.drops.length) await db.drops.bulkAdd(backup.drops)
         if (backup.debts.length) await db.debts.bulkAdd(backup.debts)
+        if (backup.customers.length) await db.customers.bulkAdd(backup.customers)
         await db.meta.put({ key: 'initialized', value: '1' })
         if (backup.monthGoalCents) await db.meta.put({ key: 'monthGoalCents', value: String(backup.monthGoalCents) })
         else await db.meta.delete('monthGoalCents')
@@ -1066,8 +1262,11 @@ export const useBarStore = defineStore('bar', () => {
     sessions,
     drops,
     debts,
+    customers,
     monthGoalCents,
     openDebts,
+    debtPeople,
+    phoneFor,
     openSession,
     lowStockProducts,
     flash,
@@ -1090,7 +1289,10 @@ export const useBarStore = defineStore('bar', () => {
     changeItemQty,
     payItems,
     payAmount,
-    payDebt,
+    payDebts,
+    removeDebts,
+    saveCustomer,
+    setCustomerPhone,
     closeComanda,
     saveProduct,
     setProductActive,

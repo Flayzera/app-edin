@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import type { AuditEntry, BarTable, CashDrop, CashSession, Comanda, ComandaItem, Debt, Meta, Payment, Product, StockMovement } from './types'
+import type { AuditEntry, BarTable, CashDrop, CashSession, Comanda, ComandaItem, Customer, Debt, Meta, Payment, Product, StockMovement } from './types'
 
 export class BarDatabase extends Dexie {
   products!: Table<Product, string>
@@ -13,6 +13,7 @@ export class BarDatabase extends Dexie {
   sessions!: Table<CashSession, string>
   drops!: Table<CashDrop, string>
   debts!: Table<Debt, string>
+  customers!: Table<Customer, string>
 
   constructor() {
     super('balcao')
@@ -39,6 +40,14 @@ export class BarDatabase extends Dexie {
       sessions: 'id, status, openedAt',
       drops: 'id, sessionId, createdAt',
       debts: 'id, status, createdAt',
+    })
+    this.version(5).stores({
+      ...stores,
+      audits: 'id, createdAt',
+      sessions: 'id, status, openedAt',
+      drops: 'id, sessionId, createdAt',
+      debts: 'id, status, createdAt',
+      customers: 'id, name',
     })
   }
 }

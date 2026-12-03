@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import Card from 'primevue/card'
+import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import Button from 'primevue/button'
 import { useRouter } from 'vue-router'
@@ -12,10 +13,14 @@ const props = defineProps<{ comandaId: string }>()
 const bar = useBarStore()
 const router = useRouter()
 const pending = ref(false)
+const query = ref('')
 
-const activeProducts = computed(() =>
-  bar.products.filter((product) => product.active).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
-)
+const activeProducts = computed(() => {
+  const term = query.value.trim().toLocaleLowerCase('pt-BR')
+  return bar.products
+    .filter((product) => product.active && (!term || product.name.toLocaleLowerCase('pt-BR').includes(term)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+})
 
 const groups = computed(() => {
   const byCategory = new Map<string, typeof activeProducts.value>()
@@ -93,11 +98,15 @@ async function applyQty(productId: string, next: number) {
 </script>
 
 <template>
-  <div v-if="groups.length === 0" class="stack">
+  <div v-if="bar.products.every((product) => !product.active)" class="stack">
     <Message severity="secondary" :closable="false" icon="pi pi-box">Nenhum produto no estoque.</Message>
     <Button label="Cadastrar no estoque" icon="pi pi-plus" severity="secondary" outlined @click="router.push('/estoque')" />
   </div>
   <div v-else class="stack">
+    <InputText v-model="query" class="product-search" placeholder="Buscar produto" aria-label="Buscar produto" />
+    <Message v-if="groups.length === 0" severity="secondary" :closable="false" icon="pi pi-search">
+      Nenhum produto com esse nome.
+    </Message>
     <section v-for="group in groups" :key="group.name">
       <p class="section-label">{{ group.name }}</p>
       <div class="product-grid">

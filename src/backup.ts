@@ -6,6 +6,7 @@ import type {
   Comanda,
   ComandaItem,
   AuditEntry,
+  Customer,
   Debt,
   Payment,
   Product,
@@ -92,6 +93,9 @@ function validPayment(value: unknown): value is Payment {
   const debtId = value.debtId === undefined || value.debtId === '' ? '' : value.debtId
   if (typeof debtId !== 'string' || (debtId !== '' && !isId(debtId))) return false
   value.debtId = debtId
+  const note = value.note === undefined ? '' : value.note
+  if (!isText(note, 500)) return false
+  value.note = note
   return (
     isId(value.id) &&
     isId(value.comandaId) &&
@@ -139,6 +143,14 @@ function validDebt(value: unknown): value is Debt {
     isInt(value.createdAt, 0, 9_999_999_999_999) &&
     (open || paid)
   )
+}
+
+function validCustomer(value: unknown): value is Customer {
+  if (!isRecord(value)) return false
+  const phone = value.phone === undefined ? '' : value.phone
+  if (typeof phone !== 'string' || (phone !== '' && !/^55\d{10,11}$/.test(phone))) return false
+  value.phone = phone
+  return isId(value.id) && isText(value.name, 40) && value.name.trim().length > 0 && isInt(value.createdAt, 0, 9_999_999_999_999)
 }
 
 function validDrop(value: unknown): value is CashDrop {
@@ -190,10 +202,16 @@ export function parseBackup(value: unknown): BackupFile | null {
   const sessions = Array.isArray(value.sessions) ? (value.sessions as unknown[]) : []
   const drops = Array.isArray(value.drops) ? (value.drops as unknown[]) : []
   const debts = Array.isArray(value.debts) ? (value.debts as unknown[]) : []
-  if (!sessions.every(validSession) || !drops.every(validDrop) || !debts.every(validDebt)) return null
+  const customers = Array.isArray(value.customers) ? (value.customers as unknown[]) : []
+  if (!sessions.every(validSession) || !drops.every(validDrop) || !debts.every(validDebt) || !customers.every(validCustomer)) return null
   if (!unique(sessions.map((row) => (row as CashSession).id))) return null
   if (!unique(drops.map((row) => (row as CashDrop).id))) return null
   if (!unique(debts.map((row) => (row as Debt).id))) return null
+  if (!unique(customers.map((row) => (row as Customer).id))) return null
+  const customerKeys = customers.map((row) => (row as Customer).name.trim().toLocaleLowerCase('pt-BR'))
+  if (!unique(customerKeys)) return null
+  const phones = customers.map((row) => (row as Customer).phone).filter((phone) => phone.length > 0)
+  if (!unique(phones)) return null
   if (sessions.filter((row) => (row as CashSession).status === 'open').length > 1) return null
   let monthGoalCents: number | null = null
   if (value.monthGoalCents !== undefined && value.monthGoalCents !== null) {
@@ -246,6 +264,7 @@ export function parseBackup(value: unknown): BackupFile | null {
     sessions: sessions as CashSession[],
     drops: drops as CashDrop[],
     debts: debts as Debt[],
+    customers: customers as Customer[],
     monthGoalCents,
   }
 }

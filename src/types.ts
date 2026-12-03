@@ -51,6 +51,7 @@ export interface Payment {
   itemIds: string[]
   payerName: string
   debtId: string
+  note?: string
   createdAt: number
 }
 
@@ -97,6 +98,13 @@ export interface CashSession {
   closingExpectedCents: number | null
 }
 
+export interface Customer {
+  id: string
+  name: string
+  phone: string
+  createdAt: number
+}
+
 export interface CashDrop {
   id: string
   sessionId: string
@@ -118,6 +126,7 @@ export interface BackupFile {
   sessions: CashSession[]
   drops: CashDrop[]
   debts: Debt[]
+  customers: Customer[]
   monthGoalCents: number | null
 }
 

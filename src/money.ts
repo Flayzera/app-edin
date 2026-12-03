@@ -84,6 +84,15 @@ export function formatPeriod(kind: PeriodKind, anchor: Date): string {
   return String(anchor.getFullYear())
 }
 
+export function ageDays(timestamp: number, now = Date.now()) {
+  return Math.max(0, Math.floor((now - timestamp) / 86_400_000))
+}
+
+export function lateDays(timestamp: number, now = Date.now()) {
+  const days = ageDays(timestamp, now)
+  return days >= 30 ? days : 0
+}
+
 export function formatDateTime(timestamp: number): string {
   return new Intl.DateTimeFormat('pt-BR', {
     day: '2-digit',
