@@ -5,7 +5,7 @@ import FloatLabel from 'primevue/floatlabel'
 import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import { useBarStore } from '../stores/bar'
-import { formatCents, lateDays, parseReais } from '../money'
+import { ageDays, ageLabel, formatCents, parseReais } from '../money'
 import { chargeLink } from '../phone'
 import type { Debt, PaymentMethod } from '../types'
 import DebtDetailDialog from './DebtDetailDialog.vue'
@@ -24,8 +24,8 @@ function startReceive(key: string, cents: number) {
   amountText.value = reais(cents)
 }
 
-function personLate(debts: Debt[]) {
-  return debts.reduce((max, debt) => Math.max(max, lateDays(debt.createdAt)), 0)
+function personAge(debts: Debt[]) {
+  return debts.reduce((max, debt) => Math.max(max, ageDays(debt.createdAt)), 0)
 }
 
 function canDelete(debt: Debt) {
@@ -87,7 +87,7 @@ async function removePerson(name: string, debts: Debt[]) {
         <strong class="sheet-money">{{ formatCents(person.cents) }}</strong>
         <div class="debt-meta">
           <p class="movement">{{ person.debts.length === 1 ? '1 conta' : `${person.debts.length} contas` }}</p>
-          <p v-if="personLate(person.debts)" class="movement late-mark">há {{ personLate(person.debts) }} dias</p>
+          <p class="movement" :class="{ 'late-mark': personAge(person.debts) >= 30 }">{{ ageLabel(personAge(person.debts)) }}</p>
         </div>
         <div class="debt-actions">
           <a

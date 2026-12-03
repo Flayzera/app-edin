@@ -8,7 +8,7 @@ import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import SelectButton from 'primevue/selectbutton'
 import { useBarStore } from '../stores/bar'
-import { formatCents, formatPeriod, lateDays, parseReais } from '../money'
+import { ageDays, ageLabel, formatCents, formatPeriod, parseReais } from '../money'
 import { chargeLink } from '../phone'
 import { buildReport, previousAnchor, type ReportKind } from '../report'
 import DebtDetailDialog from '../components/DebtDetailDialog.vue'
@@ -16,8 +16,8 @@ import ScreenHeader from '../components/ScreenHeader.vue'
 
 const bar = useBarStore()
 
-function personLate(debts: { createdAt: number }[]) {
-  return debts.reduce((max, debt) => Math.max(max, lateDays(debt.createdAt)), 0)
+function personAge(debts: { createdAt: number }[]) {
+  return debts.reduce((max, debt) => Math.max(max, ageDays(debt.createdAt)), 0)
 }
 const kind = ref<ReportKind>('day')
 const anchor = ref(new Date())
@@ -226,7 +226,7 @@ async function clearGoal() {
             <strong class="sheet-money">{{ formatCents(person.cents) }}</strong>
             <div class="debt-meta">
               <p class="movement">{{ person.debts.length === 1 ? '1 conta' : `${person.debts.length} contas` }}</p>
-              <p v-if="personLate(person.debts)" class="movement late-mark">há {{ personLate(person.debts) }} dias</p>
+              <p class="movement" :class="{ 'late-mark': personAge(person.debts) >= 30 }">{{ ageLabel(personAge(person.debts)) }}</p>
             </div>
             <div class="debt-actions">
               <a

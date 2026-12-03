@@ -88,9 +88,10 @@ export function ageDays(timestamp: number, now = Date.now()) {
   return Math.max(0, Math.floor((now - timestamp) / 86_400_000))
 }
 
-export function lateDays(timestamp: number, now = Date.now()) {
-  const days = ageDays(timestamp, now)
-  return days >= 30 ? days : 0
+export function ageLabel(days: number) {
+  if (days <= 0) return 'Hoje'
+  if (days === 1) return 'há 1 dia'
+  return `há ${days} dias`
 }
 
 export function formatDateTime(timestamp: number): string {

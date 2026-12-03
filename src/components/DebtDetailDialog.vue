@@ -4,7 +4,7 @@ import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
 import { useBarStore } from '../stores/bar'
-import { formatCents, formatDateTime, lateDays } from '../money'
+import { ageDays, ageLabel, formatCents, formatDateTime } from '../money'
 import { chargeLink, formatPhone } from '../phone'
 import type { Debt } from '../types'
 
@@ -30,8 +30,15 @@ function lines(detail: string) {
   return detail.split(', ').filter(Boolean)
 }
 
-function late(debts: Debt[]) {
-  return debts.reduce((max, debt) => Math.max(max, lateDays(debt.createdAt)), 0)
+function oldest(debts: Debt[]) {
+  return debts.reduce((max, debt) => Math.max(max, ageDays(debt.createdAt)), 0)
+}
+
+function openedText(debts: Debt[]) {
+  const days = oldest(debts)
+  if (days === 0) return 'Hoje'
+  if (debts.length === 1) return `Aberta ${ageLabel(days)}`
+  return `A mais antiga está ${ageLabel(days)}`
 }
 
 async function savePhone() {
@@ -55,7 +62,7 @@ async function savePhone() {
       <div class="debt-detail-total">
         <div>
           <p class="movement">{{ person.debts.length === 1 ? '1 conta em aberto' : `${person.debts.length} contas em aberto` }}</p>
-          <p v-if="late(person.debts)" class="movement late-mark">A mais antiga está há {{ late(person.debts) }} dias</p>
+          <p class="movement" :class="{ 'late-mark': oldest(person.debts) >= 30 }">{{ openedText(person.debts) }}</p>
         </div>
         <strong>{{ formatCents(person.cents) }}</strong>
       </div>
@@ -102,7 +109,6 @@ async function savePhone() {
             <span v-if="debt.remainingCents !== debt.originalCents" class="muted"> de {{ formatCents(debt.originalCents) }}</span>
             <p class="movement">
               {{ debt.tableName }} · {{ formatDateTime(debt.createdAt) }}
-              <span v-if="lateDays(debt.createdAt)" class="late-mark"> · há {{ lateDays(debt.createdAt) }} dias</span>
             </p>
             <p v-for="line in lines(debt.detail)" :key="line" class="hint">{{ line }}</p>
           </div>
